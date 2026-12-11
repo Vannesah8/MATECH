@@ -102,6 +102,8 @@ function seed(sport){
 }
 let state={sport:'Football',institution:'Club',workspaces:{}};
 try{const saved=JSON.parse(localStorage.getItem('matech-arena-v3')||'null');if(saved&&sports[saved.sport]&&institutionTypes.includes(saved.institution)&&saved.workspaces&&typeof saved.workspaces==='object')state=saved}catch{}
+// Public sports cards may select an existing demo environment; never load live records.
+try{const initialSport=new URLSearchParams(window.location.search).get('sport');if(initialSport&&Object.prototype.hasOwnProperty.call(sports,initialSport))state.sport=initialSport}catch{}
 let page='dashboard',selected=null,query='',filter='All',toastTimer;
 function db(){const k=state.institution+':'+state.sport;return ensure(state.workspaces[k]||(state.workspaces[k]=seed(state.sport)))}
 function notify(message){const t=$('#toast');t.textContent=message;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true},3500)}
