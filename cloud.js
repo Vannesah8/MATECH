@@ -1,0 +1,184 @@
+(function cloudApp(){
+'use strict';
+const URL_ROOT='https://xqgnvfztapieiocepvsq.supabase.co';
+const PUBLIC_KEY='sb_publishable_SIUX4piFzLqCEvz9C0azNQ_NUiwosP-';
+const root=document.querySelector('#cloud');
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const title=v=>String(v??'').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());
+const opts=a=>a.map(x=>[x,title(x)]);
+const role=(read,write)=>({read:['owner','admin',...read],write:['owner','admin',...write]});
+const field=(key,label,type='text',more={})=>({key,label,type,...more});
+const ref=(key,label,table,optional=false)=>field(key,label,'ref',{table,optional});
+const choice=(key,label,values,optional=false)=>field(key,label,'select',{values:opts(values),optional});
+const num=(key,label,min,max,step='1',optional=false)=>field(key,label,'number',{min,max,step,optional});
+const text=(key,label,optional=false)=>field(key,label,'text',{optional});
+const note=(key,label)=>field(key,label,'textarea',{optional:true});
+const day=(key,label,optional=false)=>field(key,label,'date',{optional});
+const baseStatus=choice('status','Status',['scheduled','completed','cancelled']);
+const sports={
+ football:['Goalkeeper','Defender','Midfielder','Forward'],
+ rugby:['Prop','Hooker','Lock','Flanker','Scrum-half','Fly-half','Centre','Wing','Fullback'],
+ athletics:['Sprinter','Middle distance','Long distance','Jumps','Throws'],
+ basketball:['Point guard','Shooting guard','Small forward','Power forward','Centre']
+};
+const metricFields={
+ football:[num('possession','Possession (%)',0,100,'0.1'),num('passes','Passes attempted',0,10000),num('completed','Passes completed',0,10000),num('shots','Shots',0,1000),num('saves','Goalkeeper saves',0,1000)],
+ rugby:[num('tackles','Tackles',0,1000),num('scrums','Scrums won',0,1000),num('lineouts','Lineouts won',0,1000),num('territory','Territory (%)',0,100,'0.1'),num('ruck','Ruck time (seconds)',0,600,'0.1')],
+ athletics:[num('result','Event result',0,100000,'0.001'),choice('unit','Result unit',['seconds','metres']),num('split','Split time (seconds)',0,100000,'0.001',true),num('goal','Qualification standard',0,100000,'0.001',true)],
+ basketball:[num('points','Points',0,1000),num('attempts','Field goals attempted',0,1000),num('made','Field goals made',0,1000),num('rebounds','Rebounds',0,1000),num('possessions','Possessions',0,1000)]
+};
+const schema={
+ squads:{name:'Squads',...role(['coach','analyst','scout','operations'],['coach','operations']),fields:()=>[text('name','Squad name'),text('coach_name','Coach',true),text('age_group','Age group',true)]},
+ athletes:{name:'Athletes',...role(['coach','analyst','scout','operations'],['coach','operations']),fields:()=>[text('display_name','Athlete name'),ref('squad_id','Squad','squads',true),num('jersey_number','Athlete number',0,999,'1',true),field('position','Position / discipline','select',{values:(sports[workspace.sport]||[]).map(x=>[x,x])}),choice('status','Status',['active','inactive','archived']),num('rating','Manual rating / 100',0,100,'0.01',true)]},
+ training_sessions:{name:'Training',...role(['coach','analyst','operations'],['coach','operations']),fields:()=>[text('title','Session title'),ref('squad_id','Squad','squads'),day('session_date','Session date'),baseStatus]},
+ fixtures:{name:'Competitions',...role(['coach','analyst','scout','operations'],['coach','operations']),fields:()=>[text('title','Event title'),ref('squad_id','Squad','squads'),day('event_date','Event date'),text('opponent','Opponent',true),baseStatus,text('result','Result',true)]},
+ match_reports:{name:'Match reports',...role(['coach','analyst','scout'],['coach','analyst']),fields:()=>[ref('fixture_id','Fixture / event','fixtures'),ref('athlete_id','Athlete','athletes',workspace.sport!=='athletics'),text('discipline','Event / discipline',workspace.sport!=='athletics'),...metricFields[workspace.sport].map(f=>({...f,metric:true})),note('notes','Technical notes')]},
+ development_plans:{name:'Development',...role(['coach','analyst'],['coach']),fields:()=>[ref('athlete_id','Athlete','athletes'),text('title','Development target'),day('review_date','Review date',true),num('progress','Progress (%)',0,100),choice('status','Status',['planned','in_progress','achieved']),note('coach_feedback','Coach feedback')]},
+ training_logs:{name:'Training & testing',...role(['coach','analyst'],['coach','analyst']),fields:()=>[ref('athlete_id','Athlete','athletes'),ref('session_id','Training session','training_sessions'),choice('attendance','Attendance',['present','absent','excused']),num('minutes','Duration (minutes)',0,1440),num('effort','Session effort (0–10)',0,10),text('test_name','Test / measurement',true),text('test_result','Test result and unit',true)]},
+ scouting_prospects:{name:'Scouting',...role(['scout','coach'],['scout']),fields:()=>[text('display_name','Prospect'),text('current_organization','Current organization',true),text('position','Position / discipline',true),num('rating','Evaluation rating',0,100,'0.01',true),choice('potential','Development potential',['not_assessed','emerging','promising','high'],true),choice('stage','Stage',['watching','shortlisted','trial','offer','closed']),note('notes','Scout report')]},
+ strategic_objectives:{name:'Objectives',...role(['operations','coach','analyst','finance','commercial','scout'],['operations']),fields:()=>[text('title','Objective'),text('department','Department'),day('target_date','Target date',true),num('progress','Progress (%)',0,100),choice('status','Status',['planned','in_progress','achieved']),note('notes','Notes')]},
+ equipment:{name:'Equipment',...role(['operations','coach'],['operations']),fields:()=>[text('name','Equipment'),text('department','Department',true),num('quantity','Quantity',0,100000),choice('condition','Condition',['good','service_required','retired']),note('notes','Notes')]},
+ partnerships:{name:'Partnerships',...role(['commercial','finance'],['commercial']),fields:()=>[text('partner_name','Partner'),text('deliverable','Deliverable'),day('due_date','Due date',true),choice('status','Status',['planned','in_progress','delivered']),num('audience_reach','Audience reach',0,1000000000,'1',true),note('notes','Notes')]},
+ lineups:{name:'Lineup records',...role(['coach','analyst'],['coach']),fields:()=>[text('name','Lineup name'),ref('squad_id','Squad','squads'),ref('fixture_id','Fixture','fixtures',true),text('formation','Formation / layout')]},
+ lineup_positions:{name:'Lineup positions',...role(['coach','analyst'],['coach']),fields:()=>[ref('lineup_id','Lineup','lineups'),ref('athlete_id','Athlete','athletes'),num('x','Horizontal coordinate (%)',0,100,'0.001'),num('y','Vertical coordinate (%)',0,100,'0.001')]}
+};
+let session=null, expiryTimer=null, epoch=0, memberships=[], orgs=[], org=null, workspace=null, workspaces=[], page='overview', rows=[], references={}, offset=0, editor=null, busy=false, message='', error=false, menuOpen=false;
+const limit=50;
+const canRead=t=>!!org&&schema[t]?.read.includes(org.role);
+const canWrite=t=>!!org&&schema[t]?.write.includes(org.role);
+const admin=()=>!!org&&['owner','admin'].includes(org.role);
+const scope=()=>({organization_id:'eq.'+org.id,workspace_id:'eq.'+workspace.id});
+const brand=()=>'<div class="brand"><div class="logo" aria-hidden="true">M</div><div><strong>MaTech</strong><small>INTELLIGENTE</small></div></div>';
+function btn(action,label,kind='',id=''){return `<button type="button" class="btn ${kind}" data-action="${esc(action)}" data-id="${esc(id)}" ${busy?'disabled':''}>${esc(label)}</button>`}
+function setNotice(m,isError=false){message=m;error=isError}
+function notice(){return message?`<div role="${error?'alert':'status'}" class="cloud-notice ${error?'error':''}">${esc(message)}</div>`:''}
+function invalidate(m=''){epoch++;clearTimeout(expiryTimer);session=null;memberships=[];orgs=[];org=null;workspace=null;workspaces=[];rows=[];references={};editor=null;busy=false;page='overview';offset=0;menuOpen=false;setNotice(m,!!m);render()}
+function expire(){invalidate('Your session has expired. Sign in again.')}
+function setSession(s){session={token:s.access_token,userId:s.user.id,expires:Date.now()+Number(s.expires_in)*1000};clearTimeout(expiryTimer);expiryTimer=setTimeout(expire,Math.min(2147483647,Math.max(0,session.expires-Date.now()-1000)))}
+async function api(path,{method='GET',data,params={},authenticated=true,token,prefer}={}){
+ const e=epoch;
+ if(authenticated&&(!session||Date.now()>=session.expires)){expire();throw new Error('Sign in again.')}
+ const headers={'apikey':PUBLIC_KEY,'Accept':'application/json'};
+ const jwt=token??(authenticated?session?.token:null);
+ if(jwt)headers.Authorization='Bearer '+jwt;
+ if(data!==undefined)headers['Content-Type']='application/json';
+ if(prefer)headers.Prefer=prefer;
+ const q=new URLSearchParams(params).toString(),url=URL_ROOT+path+(q?'?'+q:'');
+ let res;
+ try{res=await fetch(url,{method,headers,body:data===undefined?undefined:JSON.stringify(data),cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'})}catch{throw new Error('Cannot reach MaTech database. Check your connection.')}
+ if(e!==epoch)throw new Error('Session changed.');
+ let body=null;try{body=await res.json()}catch{}
+ if(!res.ok){
+  if(res.status===401&&authenticated){expire();throw new Error('Sign in again.')}
+  if(path.startsWith('/auth/'))throw new Error(res.status===429?'Too many attempts. Try again later.':'Sign-in failed. Check your account or contact your administrator.');
+  const code=body?.code;
+  if(res.status===403||code==='42501')throw new Error('Access denied by database permissions.');
+  if(code==='23503')throw new Error('Linked records prevent this change. Check the related records.');
+  if(code==='23505')throw new Error('A record with these details already exists.');
+  if(code==='23514'||code==='23502'||code==='22P02')throw new Error('The record does not satisfy database validation.');
+  throw new Error('Database request failed ('+res.status+'). Contact your administrator.');
+ }
+ return body;
+}
+const get=(table,params)=>api('/rest/v1/'+table,{params});
+async function allRefs(table){
+ const data=[];for(let start=0;start<5000;start+=200){
+  const part=await get(table,{...scope(),select:'*',order:'id.asc',limit:'200',offset:String(start)});
+  if(!Array.isArray(part))throw new Error('Unexpected response.');
+  data.push(...part);if(part.length<200)return data;
+ }
+ throw new Error('Too many linked records for this editor. A searchable selector is required.');
+}
+async function bootstrap(){
+ memberships=await get('organization_members',{select:'organization_id,role,active',user_id:'eq.'+session.userId,active:'eq.true'});
+ const institutions=await get('organizations',{select:'id,name,institution_type',order:'name.asc'});
+ orgs=institutions.flatMap(o=>{const m=memberships.find(m=>m.organization_id===o.id);return m?[{...o,role:m.role}]:[]});
+ await chooseOrg(orgs[0]?.id||'');
+}
+async function chooseOrg(id){
+ org=orgs.find(o=>o.id===id)||null;workspace=null;workspaces=[];rows=[];references={};editor=null;page='overview';offset=0;
+ if(org&&org.role!=='athlete'){workspaces=await get('workspaces',{organization_id:'eq.'+org.id,select:'id,name,sport',order:'sport.asc'});workspace=workspaces[0]||null}
+}
+async function listPage(){
+ rows=[];references={};editor=null;
+ if(!workspace||!canRead(page))return;
+ const fields=schema[page].fields();
+ const related=[...new Set(fields.filter(f=>f.type==='ref').map(f=>f.table))].filter(canRead);
+ for(const t of related)references[t]=await allRefs(t);
+ rows=await get(page,{...scope(),select:'*',order:'created_at.desc,id.asc',limit:String(limit+1),offset:String(offset)});
+}
+async function run(fn,{preserve=false}={}){
+ if(busy)return;busy=true;const e=epoch;if(!preserve)setNotice('');render();
+ try{await fn()}catch(ex){if(e===epoch)setNotice(ex.message||'Operation failed.',true)}
+ finally{if(e===epoch){busy=false;render()}}
+}
+function label(t,r){return r.display_name||r.name||r.title||r.partner_name||r.id}
+function showValue(f,r){const v=f.metric?r.metrics?.[f.key]:r[f.key];if(v==null||v==='')return '—';if(f.type==='ref')return esc(references[f.table]?.find(x=>x.id===v)?label(f.table,references[f.table].find(x=>x.id===v)):'Linked record');if(f.type==='select')return esc(f.values.find(x=>x[0]===v)?.[1]||title(v));return esc(v)}
+function selectMarkup(key,values,value,optional){return `<select id="field-${esc(key)}" name="${esc(key)}" ${optional?'':'required'}>${optional?'<option value="">Unassigned / not set</option>':'<option value="">Select...</option>'}${values.map(([v,l])=>`<option value="${esc(v)}" ${String(value??'')===String(v)?'selected':''}>${esc(l)}</option>`).join('')}</select>`}
+function editorField(f,r){const v=f.metric?r.metrics?.[f.key]:r[f.key];let input='';
+ if(f.type==='ref')input=selectMarkup(f.key,(references[f.table]||[]).map(x=>[x.id,label(f.table,x)]),v,f.optional);
+ else if(f.type==='select')input=selectMarkup(f.key,f.values,v,f.optional);
+ else if(f.type==='textarea')input=`<textarea id="field-${f.key}" name="${f.key}" rows="4" maxlength="2000" ${f.optional?'':'required'}>${esc(v)}</textarea>`;
+ else input=`<input id="field-${f.key}" name="${f.key}" type="${f.type}" value="${esc(v)}" ${f.optional?'':'required'} ${f.type==='number'?`min="${f.min}" max="${f.max}" step="${f.step}"`:f.type==='text'?'maxlength="120"':''}>`;
+ return `<div class="field"><label for="field-${f.key}">${esc(f.label)}${f.optional?' (optional)':''}</label>${input}</div>`;
+}
+function login(){return `<div class="cloud-login"><section class="cloud-intro">${brand()}<h1>Sports operations.<br>Connected.</h1><p>Institutional access to athlete records, coaching, competitions and performance reporting.</p><div class="cloud-top-note">MaTech Intelligente / Institutional workspace</div></section><section class="cloud-signin"><form class="cloud-form" id="login-form"><h2>Sign in</h2><p class="sub">Use the account provided by your institution.</p>${notice()}<div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="username" required ${busy?'disabled':''}></div><div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required ${busy?'disabled':''}></div><button class="btn" type="submit" ${busy?'disabled':''}>${busy?'Signing in…':'Sign in'}</button><p class="fine">No account? Contact your institution administrator. This preview requires an assigned membership.</p><p class="fine"><a href="./index.html">Open the fictional demo instead</a></p></form></section></div>`}
+function overview(){if(!org)return '<section class="panel"><h2>No institution assigned</h2><p class="sub">Your account is signed in, but an administrator must assign you to an institution before you can access records.</p></section>';
+ if(org.role==='athlete')return '<section class="panel"><h2>Athlete access</h2><p class="sub">Individual athlete account permissions are not yet enabled. Staff records are not displayed here.</p></section>';
+ if(!workspace)return `<section class="panel"><h2>No sporting workspace</h2><p class="sub">Create a sport workspace to begin managing records.</p>${admin()?btn('new-workspace','Create workspace'):''}</section>`;
+ const visible=Object.keys(schema).filter(canRead);
+ return `<div class="panel"><div class="panelhead"><div><h2>${esc(org.name)}</h2><p class="sub">${esc(title(org.institution_type))} · ${esc(title(workspace.sport))} · ${esc(title(org.role))}</p></div><span class="cloud-live">Database workspace</span></div><p class="fine">Development environment — use fictional test records until access isolation and account security have been verified.</p></div><div class="cloud-overview">${visible.map(t=>`<section class="panel"><h2>${esc(schema[t].name)}</h2><p class="sub">${canWrite(t)?'View and manage records':'Read access'}</p>${btn('module','Open module','ghost',t)}</section>`).join('')}</div>`}
+function tablePage(){const s=schema[page],fields=s.fields(),display=fields.filter(f=>f.type!=='textarea').slice(0,9),computed=page==='training_logs'?'Session load (AU)':page==='match_reports'&&workspace.sport==='football'?'Pass accuracy':page==='match_reports'&&workspace.sport==='basketball'?'FG percentage':'';
+ const derived=r=>page==='training_logs'?esc(r.session_load):workspace.sport==='football'?r.metrics?.passes?esc((r.metrics.completed/r.metrics.passes*100).toFixed(1)+'%'):'—':r.metrics?.attempts?esc((r.metrics.made/r.metrics.attempts*100).toFixed(1)+'%'):'—';
+ if(editor)return `<section class="panel cloud-editor"><div class="panelhead"><h2>${editor.id?'Edit':'Add'} record</h2>${btn('cancel','Cancel','ghost')}</div><form id="record-form"><div class="form-row">${fields.map(f=>editorField(f,editor)).join('')}</div><div class="form-actions">${editor.id?btn('delete','Delete','danger',editor.id):''}<span class="spacer"></span><button class="btn" type="submit" ${busy?'disabled':''}>${busy?'Saving…':'Save record'}</button></div></form></section>`;
+ return `<section class="panel"><div class="panelhead"><div><h2>${esc(s.name)}</h2><p class="sub">${esc(workspace.name)} · ${canWrite(page)?'Manage records':'Read only'}</p></div><div class="cloud-actionbar">${btn('reload','Refresh','ghost')}${canWrite(page)?btn('add','+ Add record'):''}</div></div>${rows.length?`<div class="table-scroll"><table><thead><tr>${display.map(f=>`<th>${esc(f.label)}</th>`).join('')}${computed?`<th>${computed}</th>`:''}<th>Action</th></tr></thead><tbody>${rows.slice(0,limit).map(r=>`<tr>${display.map(f=>`<td>${showValue(f,r)}</td>`).join('')}${computed?`<td>${derived(r)}</td>`:''}<td>${canWrite(page)?btn('edit','Edit','ghost',r.id):btn('details','Details','ghost',r.id)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">No records on this page.</div>'}<div class="cloud-pager">${offset?btn('prev','Previous','ghost'):''}<span class="caption">Page ${Math.floor(offset/limit)+1}</span>${rows.length>limit?btn('next','Next','ghost'):''}</div></section>`;
+}
+function workspaceForm(){return `<section class="panel cloud-editor"><h2>New sporting workspace</h2><p class="sub">One workspace per sport and institution.</p><form id="workspace-form"><div class="field"><label for="workspace-name">Workspace name</label><input id="workspace-name" name="name" maxlength="120" required></div><div class="field"><label for="field-sport">Sport</label>${selectMarkup('sport',Object.keys(sports).filter(s=>!workspaces.some(w=>w.sport===s)).map(s=>[s,title(s)]),'',false)}</div><div class="form-actions">${btn('cancel-workspace','Cancel','ghost')}<button class="btn" type="submit" ${busy?'disabled':''}>Create</button></div></form></section>`}
+function shell(){
+ const module=workspace&&canRead(page);
+ return `<div class="shell cloud-shell"><aside class="rail ${menuOpen?'open':''}" id="cloud-rail">${brand()}<div class="label">Institution</div><nav class="nav" aria-label="Workspace navigation"><button type="button" data-action="module" data-id="overview" class="${page==='overview'?'active':''}" ${busy?'disabled':''}>Overview</button>${workspace?Object.keys(schema).filter(canRead).map(t=>`<button type="button" class="${page===t?'active':''}" data-action="module" data-id="${t}" ${busy?'disabled':''}>${esc(schema[t].name)}</button>`).join(''):''}</nav><div class="railfoot"><span class="dot"></span><span class="micro">Signed in</span><p>Institutional access</p><a class="btn ghost" href="./index.html">Fictional demo</a><button type="button" class="btn ghost" data-action="logout">Sign out</button></div></aside><div class="workspace"><header class="topbar"><div class="split"><button type="button" class="icon-btn mobile" aria-label="Toggle navigation" aria-expanded="${menuOpen}" aria-controls="cloud-rail" data-action="menu">☰</button><strong class="cloud-module-name">${esc(module?schema[page].name:'Overview')}</strong></div><div class="right">${orgs.length?`<select id="organization" aria-label="Institution" ${busy?'disabled':''}>${orgs.map(o=>`<option value="${esc(o.id)}" ${o.id===org?.id?'selected':''}>${esc(o.name)}</option>`).join('')}</select>`:''}${workspaces.length?`<select id="workspace" aria-label="Sport workspace" ${busy?'disabled':''}>${workspaces.map(w=>`<option value="${esc(w.id)}" ${w.id===workspace?.id?'selected':''}>${esc(w.name)}</option>`).join('')}</select>`:''}${admin()&&workspaces.length<4?btn('new-workspace','+ Sport','ghost'):''}<span class="cloud-role">${esc(org?.role||'No membership')}</span></div></header><div class="page"><div class="heading"><div><div class="eyebrow">MaTech / ${esc(org?.name||'Institutional workspace')}</div><h1>${esc(page==='workspace-new'?'Create workspace':module?schema[page].name:'Overview')}</h1></div><div class="cloud-actionbar">${busy?'<span class="cloud-top-note">Working…</span>':''}</div></div>${notice()}${page==='workspace-new'&&admin()?workspaceForm():module?tablePage():overview()}</div></div></div>`;
+}
+function render(){root.innerHTML=session?shell():login()}
+function validRecord(fields,fd){
+ const data={},metrics={};for(const f of fields){const raw=String(fd.get(f.key)??'').trim();let value=raw;
+  if(!raw){if(!f.optional)throw new Error('Enter '+f.label+'.');value=null}
+  else if(f.type==='number'){value=Number(raw);if(!Number.isFinite(value)||value<f.min||value>f.max||(f.step==='1'&&!Number.isInteger(value)))throw new Error('Check '+f.label+'.')}
+  else if(f.type==='select'&&!f.values.some(x=>x[0]===raw))throw new Error('Choose a valid '+f.label+'.');
+  else if(f.type==='ref'&&!(references[f.table]||[]).some(x=>x.id===raw))throw new Error('Choose a valid '+f.label+'.');
+  if(f.metric)metrics[f.key]=value;else data[f.key]=value;
+ }
+ if(page==='match_reports'){if((workspace.sport==='football'&&metrics.completed>metrics.passes)||(workspace.sport==='basketball'&&metrics.made>metrics.attempts))throw new Error('Completed attempts cannot exceed attempts.');data.metrics=metrics}
+ if(page==='training_logs'&&data.attendance!=='present'&&(data.minutes!==0||data.effort!==0))throw new Error('Absent or excused athletes must have zero duration and effort.');
+ return data;
+}
+async function saveRecord(data,id){
+ if(!canWrite(page))throw new Error('You do not have write access.');
+ const p={...scope(),id:'eq.'+id};
+ const result=await api('/rest/v1/'+page,{method:id?'PATCH':'POST',params:id?p:{},data:id?data:{...data,organization_id:org.id,workspace_id:workspace.id},prefer:'return=representation'});
+ if(!Array.isArray(result)||result.length!==1)throw new Error('No record was saved. Check your permission or refresh.');
+ editor=null;offset=0;await listPage();setNotice('Record saved to MaTech.');
+}
+async function signOut(){const token=session?.token;invalidate();if(token){try{await api('/auth/v1/logout',{method:'POST',params:{scope:'local'},authenticated:false,token})}catch{setNotice('Signed out on this device. Server session revocation could not be verified.',true);render()}}}
+root.addEventListener('submit',e=>{
+ e.preventDefault();if(busy)return;const f=e.target,fd=new FormData(f);
+ if(f.id==='login-form'){const email=String(fd.get('email')||'').trim(),password=String(fd.get('password')||'');if(!email||!password)return;run(async()=>{const s=await api('/auth/v1/token',{method:'POST',params:{grant_type:'password'},data:{email,password},authenticated:false});if(!s?.access_token||!s?.user?.id||!Number.isFinite(Number(s.expires_in)))throw new Error('No valid session returned.');setSession(s);await bootstrap()});return}
+ if(f.id==='record-form'&&session&&workspace&&canWrite(page)){let data;try{data=validRecord(schema[page].fields(),fd)}catch(ex){setNotice(ex.message,true);render();return}const key=editor?.id;editor={...(editor||{}),...data};run(()=>saveRecord(data,key));return}
+ if(f.id==='workspace-form'&&admin()){const name=String(fd.get('name')||'').trim(),sport=String(fd.get('sport')||'');if(!name||!sports[sport]||workspaces.some(w=>w.sport===sport)){setNotice('Choose an unused sport and enter a name.',true);render();return}run(async()=>{const r=await api('/rest/v1/workspaces',{method:'POST',data:{organization_id:org.id,name,sport},prefer:'return=representation'});if(!Array.isArray(r)||r.length!==1)throw new Error('Workspace could not be created.');workspaces.push(r[0]);workspace=r[0];page='overview';setNotice('Sport workspace created.')});}
+});
+root.addEventListener('change',e=>{if(busy||!session)return;if(e.target.id==='organization'){const value=e.target.value;run(()=>chooseOrg(value))}else if(e.target.id==='workspace'){const value=e.target.value;run(async()=>{workspace=workspaces.find(w=>w.id===value)||null;page='overview';editor=null;rows=[];references={};offset=0})}});
+root.addEventListener('click',e=>{
+ const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action,k=el.dataset.id;
+ if(a==='logout'){void signOut();return}if(busy||!session)return;
+ if(a==='menu'){menuOpen=!menuOpen;render();return}
+ if(a==='module'&&(k==='overview'||workspace&&canRead(k))){run(async()=>{page=k;offset=0;menuOpen=false;await listPage()});return}
+ if(a==='new-workspace'&&admin()){page='workspace-new';setNotice('');render();return}
+ if(a==='cancel-workspace'){page='overview';render();return}
+ if(a==='reload'||a==='prev'||a==='next'){run(async()=>{if(a==='prev')offset=Math.max(0,offset-limit);if(a==='next')offset+=limit;await listPage()});return}
+ if(a==='add'&&canWrite(page)){editor={};setNotice('');render();return}
+ if(a==='edit'&&canWrite(page)){editor=rows.find(r=>r.id===k)||null;setNotice('');render();return}
+ if(a==='cancel'){editor=null;setNotice('');render();return}
+ if(a==='details'&&canRead(page)){const r=rows.find(r=>r.id===k);if(r){setNotice(schema[page].fields().map(f=>f.label+': '+String(f.metric?r.metrics?.[f.key]??'—':f.type==='ref'?references[f.table]?.find(x=>x.id===r[f.key])?label(f.table,references[f.table].find(x=>x.id===r[f.key])):'Linked record':r[f.key]??'—')).join(' · '));render()}return}
+ if(a==='delete'&&canWrite(page)&&editor?.id===k&&window.confirm('Permanently delete this record?')){run(async()=>{const result=await api('/rest/v1/'+page,{method:'DELETE',params:{...scope(),id:'eq.'+k},prefer:'return=representation'});if(!Array.isArray(result)||result.length!==1)throw new Error('No record deleted. Check your permissions.');offset=0;await listPage();setNotice('Record deleted.')})}
+});
+render();
+})();
